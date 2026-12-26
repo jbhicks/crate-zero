@@ -41,11 +41,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    braid_url: str = "http://127.0.0.1:8000"
+    braid_url: str = "http://127.0.0.1:8005"
     braid_api_token: str | None = None
     braid_model: str = "ace"
     braid_poll_interval_s: float = 1.0
     braid_timeout_s: float = 300.0
+    braid_max_duration_s: float = 240.0
 
     strixite_url: str = "http://127.0.0.1:5300/v1"
     strixite_api_key: str | None = None

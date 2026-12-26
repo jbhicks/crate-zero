@@ -27,6 +27,7 @@ class GeneratedTrack:
     path: Path | None = None
     job_id: str | None = None
     source: str = "unknown"
+    metrics: dict[str, Any] | None = None
 
 
 class TrackProvider(Protocol):
@@ -35,41 +36,113 @@ class TrackProvider(Protocol):
     async def aclose(self) -> None: ...
 
 
-class BraidApiAdapter:
-    """Isolated braid-halo route and JSON field mapping.
+INSTRUMENTAL_LYRICS = "[Instrumental]"
+BRAID_MAX_DURATION_S = 240.0
+VALID_JOB_STATUSES = frozenset({"queued", "running", "succeeded", "failed", "cancelled"})
 
-    Adjust these paths and field names if the live omarchy API differs.
-    Current mapping follows braid-halo `POST /v1/music/generations`.
+
+@dataclass
+class BraidJob:
+    job_id: str
+    status: str
+    status_url: str
+    audio_url: str
+    model: str = "ace"
+    error: str | None = None
+    metrics: dict[str, Any] | None = None
+    raw: dict[str, Any] | None = None
+
+
+class BraidApiAdapter:
+    """braid-halo v0.1.0 HTTP mapping verified on omarchy (no auth).
+
+    Tempo and key are not JSON fields; they must be embedded in `style`.
     """
 
     generate_path = "/v1/music/generations"
     job_path = "/v1/jobs/{job_id}"
     audio_path = "/v1/jobs/{job_id}/audio"
-    health_path = "/health/live"
+    health_path = "/health"
+    max_duration_s = BRAID_MAX_DURATION_S
 
-    def build_generate_payload(self, plan: TrackPlan, model: str) -> dict[str, Any]:
-        lyrics = "" if plan.instrumental else plan.lyrics
+    def clamp_duration(self, duration_s: float, max_duration_s: float | None = None) -> float:
+        limit = float(max_duration_s if max_duration_s is not None else self.max_duration_s)
+        duration = float(duration_s)
+        if duration <= 0:
+            raise ValueError(f"duration_seconds must be > 0, got {duration_s}")
+        return min(duration, limit)
+
+    def build_style(self, plan: TrackPlan) -> str:
+        """Embed BPM and musical key in style; braid-halo has no bpm/key fields."""
+
+        style = (plan.prompt or "").strip()
+        bpm_token = f"{plan.bpm:.0f} BPM"
+        key_token = plan.musical_key
+        prefix_parts: list[str] = []
+        if bpm_token.lower() not in style.lower() and f"{plan.bpm:.1f} bpm" not in style.lower():
+            prefix_parts.append(bpm_token)
+        if key_token.lower() not in style.lower():
+            prefix_parts.append(f"in {key_token}")
+        if plan.instrumental and "instrumental" not in style.lower():
+            prefix_parts.append("instrumental")
+        if prefix_parts:
+            prefix = " ".join(prefix_parts)
+            style = f"{prefix}, {style}" if style else prefix
+        return style
+
+    def build_lyrics(self, plan: TrackPlan) -> str:
+        if plan.instrumental or plan.kind == "breakdown":
+            return INSTRUMENTAL_LYRICS
+        lyrics = (plan.lyrics or "").strip()
+        return lyrics if lyrics else INSTRUMENTAL_LYRICS
+
+    def build_generate_payload(
+        self,
+        plan: TrackPlan,
+        model: str,
+        max_duration_s: float | None = None,
+    ) -> dict[str, Any]:
         return {
             "model": model,
-            "style": plan.prompt,
-            "prompt": plan.prompt,
-            "lyrics": lyrics,
-            "duration_seconds": plan.duration_s,
-            "duration": plan.duration_s,
-            "seed": plan.seed,
+            "style": self.build_style(plan),
+            "lyrics": self.build_lyrics(plan),
+            "duration_seconds": self.clamp_duration(plan.duration_s, max_duration_s),
+            "seed": int(plan.seed),
             "generate_score": True,
         }
 
-    def parse_submit(self, data: dict[str, Any]) -> str:
+    def parse_health(self, data: dict[str, Any]) -> bool:
+        return data.get("status") == "ok" and data.get("engine") == "braid-halo"
+
+    def parse_submit(self, data: dict[str, Any]) -> BraidJob:
         job_id = data.get("job_id") or data.get("id")
         if not job_id:
             raise ValueError(f"braid submit response missing job id: {data}")
-        return str(job_id)
+        job_id = str(job_id)
+        return BraidJob(
+            job_id=job_id,
+            status=str(data.get("status") or "queued"),
+            status_url=str(data.get("status_url") or self.job_url(job_id)),
+            audio_url=str(data.get("audio_url") or self.audio_url(job_id)),
+            model=str(data.get("model") or "ace"),
+            raw=data,
+        )
 
-    def parse_status(self, data: dict[str, Any]) -> tuple[str, str | None]:
+    def parse_status(self, data: dict[str, Any]) -> BraidJob:
+        job_id = str(data.get("job_id") or data.get("id") or "")
         status = str(data.get("status") or "unknown")
         error = data.get("error")
-        return status, str(error) if error else None
+        metrics = data.get("metrics")
+        return BraidJob(
+            job_id=job_id,
+            status=status,
+            status_url=str(data.get("status_url") or (self.job_url(job_id) if job_id else "")),
+            audio_url=str(data.get("audio_url") or (self.audio_url(job_id) if job_id else "")),
+            model=str(data.get("model") or "ace"),
+            error=str(error) if error else None,
+            metrics=metrics if isinstance(metrics, dict) else None,
+            raw=data,
+        )
 
     def job_url(self, job_id: str) -> str:
         return self.job_path.format(job_id=job_id)
@@ -104,6 +177,7 @@ class BraidClient:
             headers = {}
             if self.settings.braid_api_token:
                 headers["Authorization"] = f"Bearer {self.settings.braid_api_token}"
+            # Live braid-halo v0.1.0 on omarchy has no auth; token is optional.
             self._client = httpx.AsyncClient(
                 base_url=self.settings.braid_url.rstrip("/"),
                 headers=headers,
@@ -120,44 +194,79 @@ class BraidClient:
         client = await self._ensure_client()
         try:
             response = await client.get(self.adapter.health_path)
-            return response.status_code == 200
-        except httpx.HTTPError:
+            if response.status_code != 200:
+                return False
+            return self.adapter.parse_health(response.json())
+        except (httpx.HTTPError, ValueError):
             return False
+
+    async def cancel(self, job_id: str) -> dict[str, Any]:
+        """Cancel a queued job. Running jobs return HTTP 409."""
+
+        client = await self._ensure_client()
+        response = await client.delete(self.adapter.job_url(job_id))
+        if response.status_code == 409:
+            raise RuntimeError(f"braid job {job_id} cannot be cancelled: {response.text}")
+        response.raise_for_status()
+        data = response.json()
+        return data if isinstance(data, dict) else {"id": job_id, "status": "cancelled"}
 
     async def generate(self, plan: TrackPlan) -> GeneratedTrack:
         client = await self._ensure_client()
-        payload = self.adapter.build_generate_payload(plan, self.settings.braid_model)
+        payload = self.adapter.build_generate_payload(
+            plan,
+            self.settings.braid_model,
+            max_duration_s=self.settings.braid_max_duration_s,
+        )
         response = await client.post(self.adapter.generate_path, json=payload)
-        response.raise_for_status()
-        job_id = self.adapter.parse_submit(response.json())
-        logger.info("braid job %s submitted for %s", job_id, plan.title)
+        if response.status_code != 202:
+            response.raise_for_status()
+            raise RuntimeError(
+                f"braid submit expected HTTP 202, got {response.status_code}: {response.text}"
+            )
+        job = self.adapter.parse_submit(response.json())
+        logger.info("braid job %s submitted for %s", job.job_id, plan.title)
 
         deadline = asyncio.get_event_loop().time() + self.settings.braid_timeout_s
         while True:
-            status_resp = await client.get(self.adapter.job_url(job_id))
+            status_resp = await client.get(job.status_url)
             status_resp.raise_for_status()
-            status, error = self.adapter.parse_status(status_resp.json())
-            if status == "succeeded":
+            job = self.adapter.parse_status(status_resp.json())
+            if job.status == "succeeded":
                 break
-            if status in {"failed", "cancelled"}:
-                raise RuntimeError(f"braid job {job_id} {status}: {error}")
+            if job.status in {"failed", "cancelled"}:
+                raise RuntimeError(f"braid job {job.job_id} {job.status}: {job.error}")
             if asyncio.get_event_loop().time() > deadline:
-                raise TimeoutError(f"braid job {job_id} timed out")
+                if job.status == "queued":
+                    try:
+                        await self.cancel(job.job_id)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.info("could not cancel timed-out job %s: %s", job.job_id, exc)
+                raise TimeoutError(f"braid job {job.job_id} timed out")
             await asyncio.sleep(self.settings.braid_poll_interval_s)
 
-        audio_resp = await client.get(self.adapter.audio_url(job_id))
+        audio_resp = await client.get(job.audio_url)
         audio_resp.raise_for_status()
         self.settings.crate_dir.mkdir(parents=True, exist_ok=True)
-        path = self.settings.crate_dir / f"{plan.index:04d}_{plan.kind}_{job_id[:8]}.wav"
+        path = self.settings.crate_dir / f"{plan.index:04d}_{plan.kind}_{job.job_id[:8]}.wav"
         path.write_bytes(audio_resp.content)
         audio, sr = load_wav(path, target_sr=self.settings.sample_rate)
+        if job.metrics:
+            logger.info(
+                "braid job %s metrics total_sec=%s audio_duration_sec=%s rtf=%s",
+                job.job_id,
+                job.metrics.get("total_sec"),
+                job.metrics.get("audio_duration_sec"),
+                job.metrics.get("rtf"),
+            )
         return GeneratedTrack(
             plan=plan,
             audio=audio,
             sample_rate=sr,
             path=path,
-            job_id=job_id,
+            job_id=job.job_id,
             source="braid-halo",
+            metrics=job.metrics,
         )
 
 

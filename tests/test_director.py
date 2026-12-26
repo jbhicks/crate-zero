@@ -53,6 +53,7 @@ def test_director_walks_camelot_and_nudges_bpm(settings: Settings) -> None:
         assert settings.bpm_range.min <= curr.bpm <= settings.bpm_range.max
         assert curr.intro_bars == settings.intro_bars
         assert "BPM" in curr.prompt
+        assert curr.musical_key in curr.prompt
         assert "percussion intro" in curr.prompt
         assert curr.camelot_key
         assert curr.duration_s > 0
@@ -75,3 +76,5 @@ def test_offline_prompt_contains_structure(settings: Settings) -> None:
     assert "16-bar" in plan.prompt or f"{settings.intro_bars}-bar" in plan.prompt
     assert plan.musical_key
     assert plan.lyrics
+    assert f"{plan.bpm:.0f} BPM" in plan.prompt
+    assert plan.musical_key in plan.prompt

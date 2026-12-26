@@ -7,7 +7,7 @@ from crate_zero.config import Settings, load_settings
 
 def test_defaults() -> None:
     settings = Settings()
-    assert settings.braid_url == "http://127.0.0.1:8000"
+    assert settings.braid_url == "http://127.0.0.1:8005"
     assert settings.strixite_url == "http://127.0.0.1:5300/v1"
     assert settings.target_lufs == -14.0
     assert settings.sample_rate == 48000

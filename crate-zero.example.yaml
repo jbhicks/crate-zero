@@ -1,9 +1,12 @@
 # Example crate-zero Phase 1 configuration.
 # Copy to crate-zero.yaml or ~/.config/crate-zero/config.yaml.
 
-braid_url: http://127.0.0.1:8000
+# omarchy: braid-halo v0.1.0 listens on 8005 (8000 is Tunarr).
+braid_url: http://127.0.0.1:8005
+# Live braid-halo v0.1.0 has no auth; leave unset unless a token is enabled later.
 # braid_api_token: ""
 braid_model: ace
+braid_max_duration_s: 240
 
 strixite_url: http://127.0.0.1:5300/v1
 # strixite_api_key: ""

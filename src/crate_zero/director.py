@@ -228,9 +228,9 @@ class SetDirector:
         )
         key = self.state.camelot_key
         prompt = (
-            f"short DJ breakdown bridge, {self.state.genre} into {target_genre}, "
-            f"{camelot_to_label(key)}, ambient pads, filtered percussion, rising noise sweep, "
-            f"tempo easing from {self.state.bpm:.1f} BPM toward {target_bpm:.1f} BPM, "
+            f"{self.state.bpm:.0f} BPM instrumental {self.state.genre} breakdown bridge "
+            f"in {camelot_to_label(key)}, into {target_genre}, ambient pads, filtered percussion, "
+            f"rising noise sweep, tempo easing toward {target_bpm:.1f} BPM, "
             f"no lead vocal, {duration:.0f} seconds, seamless loop-friendly intro and outro"
         )
         plan = TrackPlan(
@@ -259,7 +259,7 @@ class SetDirector:
 
     def _offline_lyrics(self, plan_key: str, instrumental: bool) -> str:
         if instrumental:
-            return ""
+            return "[Instrumental]"
         label = camelot_to_label(plan_key)
         return (
             f"[verse]\nNight drive in {label}\nLights along the lane\n"
@@ -267,14 +267,16 @@ class SetDirector:
         )
 
     def _music_prompt(self, plan: TrackPlan) -> str:
+        # braid-halo v0.1.0 has no bpm/key JSON fields; embed them in style.
         vocal = (
-            "instrumental only, no vocals"
+            "instrumental, no vocals"
             if plan.instrumental
             else "clear lead vocal, DJ-friendly phrases, no vocal ad-libs in the intro or outro"
         )
+        kind = "instrumental " if plan.instrumental else ""
         return (
-            f"{plan.genre}, {plan.mood}, {plan.musical_key}, exactly {plan.bpm:.1f} BPM, "
-            f"four-on-the-floor, {vocal}. "
+            f"{plan.bpm:.0f} BPM {kind}{plan.genre} groove in {plan.musical_key}, "
+            f"{plan.mood}, four-on-the-floor, {vocal}. "
             f"DJ mix structure: {plan.intro_bars}-bar percussion intro with kick, hats, and bass only; "
             f"full arrangement in the middle; {plan.outro_bars}-bar percussion outro with drums and bass, "
             f"no vocals in the last {plan.outro_bars} bars. Clean downbeats, club mix, radio-ready."

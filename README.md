@@ -68,7 +68,7 @@ Defaults:
 
 | Setting | Default |
 | --- | --- |
-| `braid_url` | `http://127.0.0.1:8000` |
+| `braid_url` | `http://127.0.0.1:8005` |
 | `strixite_url` | `http://127.0.0.1:5300/v1` |
 | `target_lufs` | `-14.0` |
 | `sample_rate` | `48000` |
@@ -92,7 +92,7 @@ crate-zero mix track_a.wav track_b.wav track_c.wav --output output/mix.wav
 Live rolling crate against `braid-halo` (and optional `strixite` chat completions for themes/lyrics):
 
 ```bash
-# Requires braid-halo on :8000
+# Requires braid-halo v0.1.0 on :8005 (port 8000 is Tunarr on omarchy)
 crate-zero run
 
 # Offline synthetic provider, useful without the GPU stack
@@ -103,13 +103,19 @@ crate-zero run --offline --max-tracks 4
 
 ### braid-halo API adapter
 
-Music generation uses the isolated mapping in `crate_zero.braid_client.BraidApiAdapter`:
+Verified against live `braid-halo` v0.1.0 on `omarchy` (no auth). Mapping lives in `crate_zero.braid_client.BraidApiAdapter`:
 
-- `POST /v1/music/generations` with `model`, `style`/`prompt`, `lyrics`, `duration_seconds`, `seed`
-- `GET /v1/jobs/{id}` until `status=succeeded`
-- `GET /v1/jobs/{id}/audio` for the 48 kHz WAV
+- `GET /health` → `{"status":"ok","engine":"braid-halo"}`
+- `POST /v1/music/generations` → HTTP 202 with `id`, `job_id`, `status`, `status_url`, `audio_url`
+- Request body: `{"model":"ace","style":"...","lyrics":"[Instrumental]","duration_seconds":180,"seed":42,"generate_score":true}`
+- `braid-halo` has **no** `bpm` or `key` JSON fields. Tempo and musical key are embedded in `style` (for example `124 BPM instrumental house groove in A minor, ...`)
+- `duration_seconds` is clamped to `(0, 240]`
+- Empty `lyrics` or `"[Instrumental]"` produces an instrumental track
+- Poll `GET /v1/jobs/{id}` (`queued` / `running` / `succeeded` / `failed` / `cancelled`). On success, `metrics` includes `total_sec`, `audio_duration_sec`, `rtf`
+- `GET /v1/jobs/{id}/audio` after `succeeded` returns 48 kHz stereo WAV
+- `DELETE /v1/jobs/{id}` cancels only while `queued` (HTTP 409 if `running`)
 
-If the live `omarchy` route or field names differ, change only that adapter.
+If a later braid-halo release changes routes or field names, update only that adapter.
 
 ### Tests
 
