@@ -36,8 +36,97 @@ flowchart LR
 | Analysis, DJ DSP, Liquidsoap, Icecast2 | ~1–2 GiB |
 | **Total** | **~46–49 GiB / 125 GiB usable** |
 
+## Phase 1 quickstart
+
+Phase 1 ships a Python 3.11+ package with the Set Director, `braid-halo` client, DJ prep analyzer, and the Tier 1 beatmatched 3-band EQ bass-swap mixer. It runs on Linux (including Arch on Strix Halo) next to `braid-halo` and `strixite`.
+
+### System packages
+
+```bash
+# Arch
+sudo pacman -S python rubberband libsndfile
+
+# Debian / Ubuntu
+sudo apt install python3 python3-venv rubberband-cli libsndfile1
+```
+
+`rubberband` is preferred for pitch-preserving time-stretch. If the CLI is missing, crate-zero falls back to a librosa phase vocoder.
+
+### Install
+
+```bash
+git clone https://github.com/jbhicks/crate-zero.git
+cd crate-zero
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+Copy `crate-zero.example.yaml` to `crate-zero.yaml` (or `~/.config/crate-zero/config.yaml`) and edit URLs if needed. Environment variables use the `CRATE_ZERO_` prefix, for example `CRATE_ZERO_BRAID_URL` and `CRATE_ZERO_TARGET_LUFS`.
+
+Defaults:
+
+| Setting | Default |
+| --- | --- |
+| `braid_url` | `http://127.0.0.1:8005` |
+| `strixite_url` | `http://127.0.0.1:5300/v1` |
+| `target_lufs` | `-14.0` |
+| `sample_rate` | `48000` |
+| `transition_bars` | `16` |
+| starting Camelot key | `8A` |
+
+### CLI
+
+Offline demo: synthesize beat-locked test tracks, run Set Director → Analyzer → Mixer, and write a mixed WAV plus JSON cue sheet.
+
+```bash
+crate-zero demo --output output/demo.wav --tracks 3
+```
+
+Mix existing WAV files end-to-end:
+
+```bash
+crate-zero mix track_a.wav track_b.wav track_c.wav --output output/mix.wav
+```
+
+Live rolling crate against `braid-halo` (and optional `strixite` chat completions for themes/lyrics):
+
+```bash
+# Requires braid-halo v0.1.0 on :8005 (port 8000 is Tunarr on omarchy)
+crate-zero run
+
+# Offline synthetic provider, useful without the GPU stack
+crate-zero run --offline --max-tracks 4
+```
+
+`crate-zero run` handles `SIGINT` / `SIGTERM`, writes rolling mixes under `output/`, and appends `output/setlog.json`. If `strixite` is disabled or unreachable, the director uses a deterministic offline prompt/lyrics fallback.
+
+### braid-halo API adapter
+
+Verified against live `braid-halo` v0.1.0 on `omarchy` (no auth). Mapping lives in `crate_zero.braid_client.BraidApiAdapter`:
+
+- `GET /health` → `{"status":"ok","engine":"braid-halo"}`
+- `POST /v1/music/generations` → HTTP 202 with `id`, `job_id`, `status`, `status_url`, `audio_url`
+- Request body: `{"model":"ace","style":"...","lyrics":"[Instrumental]","duration_seconds":180,"seed":42,"generate_score":true}`
+- `braid-halo` has **no** `bpm` or `key` JSON fields. Tempo and musical key are embedded in `style` (for example `124 BPM instrumental house groove in A minor, ...`)
+- `duration_seconds` is clamped to `(0, 240]`
+- Empty `lyrics` or `"[Instrumental]"` produces an instrumental track
+- Poll `GET /v1/jobs/{id}` (`queued` / `running` / `succeeded` / `failed` / `cancelled`). On success, `metrics` includes `total_sec`, `audio_duration_sec`, `rtf`
+- `GET /v1/jobs/{id}/audio` after `succeeded` returns 48 kHz stereo WAV
+- `DELETE /v1/jobs/{id}` cancels only while `queued` (HTTP 409 if `running`)
+
+If a later braid-halo release changes routes or field names, update only that adapter.
+
+### Tests
+
+```bash
+pytest
+```
+
+The suite covers Camelot math, BPM/downbeat detection, LUFS normalization, time-stretch and phrase alignment, 3-band crossover reconstruction, bass-swap behavior, multi-track mix safety, and the `crate-zero demo` CLI.
+
 ## Roadmap
 
-- [ ] **Phase 1:** `braid-halo` integration + Set Director (Camelot wheel & BPM planner) + Tier 1 beatmatched 3-band EQ bass-swap mixer
+- [x] **Phase 1:** `braid-halo` integration + Set Director (Camelot wheel & BPM planner) + Tier 1 beatmatched 3-band EQ bass-swap mixer
 - [ ] **Phase 2:** Continuous PCM pipeline into Liquidsoap + Icecast2/HLS + fallback crate + live track metadata
 - [ ] **Phase 3:** Tier 2 stem-aware intro/outro transitions + live mood/genre steering UI
