@@ -1,0 +1,36 @@
+# Example crate-zero Phase 1 configuration.
+# Copy to crate-zero.yaml or ~/.config/crate-zero/config.yaml.
+
+braid_url: http://127.0.0.1:8000
+# braid_api_token: ""
+braid_model: ace
+
+strixite_url: http://127.0.0.1:5300/v1
+# strixite_api_key: ""
+strixite_model: qwen4-35b-a3b
+strixite_enabled: true
+
+target_lufs: -14.0
+true_peak_ceiling_dbfs: -1.0
+sample_rate: 48000
+
+bpm_range: [118, 128]
+starting_bpm: 122
+starting_camelot_key: 8A
+genre: melodic techno
+mood: driving night-time groove
+instrumental: false
+
+transition_bars: 16
+intro_bars: 16
+outro_bars: 16
+track_duration_s: 96
+crate_size: 4
+
+beatmatch_window: 0.06
+bpm_jump_threshold: 6.0
+breakdown_duration_s: 24.0
+
+crate_dir: crate
+output_dir: output
+log_level: INFO

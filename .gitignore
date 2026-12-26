@@ -1,0 +1,40 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtualenvs
+.venv/
+venv/
+env/
+*.egg-info/
+
+# Local runtime artifacts
+crate/
+output/
+*.wav
+!tests/fixtures/*.wav
+*.json
+!pyproject.toml
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Config secrets
+.env
+crate-zero.yaml
+config.yaml
